@@ -1,1 +1,11 @@
 data/
+
+# images (do not track)
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.bmp
+*.tif
+*.tiff
+*.webp

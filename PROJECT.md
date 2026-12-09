@@ -78,7 +78,9 @@ notebook 包含下载校验、解压、混合格式标注解析、单目标裁�
 
 用户已确认：前两张图分别为 **train／val 准确率**和 **train／val 损失**，第三张为 **test1／test2 准确率**。每个 epoch 结束后以当前同一模型重新评估 train、val 和两组 test；最佳模型只按 val loss 选择。测试曲线是预先约定的诊断，不应据此选 epoch 或调参后仍称为独立测试。
 
-每次运行创建独立的 `data/bird_drone_v5/runs/<时间戳>/`，保存配置、数据清单及筛选报告、原始 test 备份、响应表快照与核、样图、训练 history、曲线和各 epoch 权重。模型构建、单轮训练、评估与响应处理为独立函数，评估支持返回样本 ID 与预测概率，方便后续加载指定 epoch 生成混淆矩阵。速度扫描和混淆矩阵本次未实现。
+每次运行创建独立的 `data/bird_drone_v5/runs/<时间戳>/`，保存配置、数据清单及筛选报告、原始 test 备份、响应表快照与核、样图、训练 history、曲线和各 epoch 权重。模型构建、单轮训练、评估与响应处理为独立函数，评估支持返回样本 ID 与预测概率，方便后续加载指定 epoch 生成混淆矩阵。固定模型的运动耗时扫描和指定 epoch 的配对测试混淆矩阵均已通过独立脚本实现，见下文。
+
+绘制三张曲线时同时导出同名 CSV：`accuracy_train_val.csv`（epoch、train_acc、val_acc）、`loss_train_val.csv`（epoch、train_loss、val_loss）、`accuracy_test1_test2.csv`（epoch、test1_acc、test2_acc）。均保留原始观测值，准确率为 0～1，epoch 0 表示训练前；`history.csv` 继续保存完整指标。64 轮结果目录已从原 history 无损补齐这三份 CSV，无需重新训练。
 
 ### 收敛过程的模型与超参数比较
 
@@ -121,6 +123,124 @@ notebook 包含下载校验、解压、混合格式标注解析、单目标裁�
 
 `run_bird_drone.sh` 的工作目录定位改用 Bash 内置路径处理，避免本机启动环境缺少 `dirname` 时无法定位项目；运行参数不变。
 
+### 指定轮次的混淆矩阵
+
+`confusion_bird_drone.py` 和 `run_confusion_bird_drone.sh` 从既有实验目录读取配置、manifest、保存的空间响应核及指定 epoch 权重，使用该实验留存 notebook 的模型／预处理定义，只评估、不重新训练。默认导出 64 轮实验的 epoch 1、10、61，允许通过 `--run <目录> --epochs 1 10 61` 改变实验和轮次；若目录有多个实验 notebook，用 `--notebook <路径>` 明确指定。
+
+每轮生成 `confusion_epoch_NNN.png`，左右分别为 test1 毫秒退化和 test2 原图；行是真实类别、列是预测类别，顺序均为 bird、drone。每格显示目标数量和行百分比，色标统一为 0～100%。对应的 `confusion_epoch_NNN_test1.csv`、`confusion_epoch_NNN_test2.csv` 保存整数计数，`confusion_summary.json` 保存指标、输入文件哈希和矩阵定义。
+
+已在 `data/bird_drone_v5/runs/20260927_194803_871711/` 导出三张图及六份矩阵 CSV。每组均为 887 个目标（bird 380、drone 507）；核对样本 ID、真实标签、类别总数及历史准确率／损失一致。第 61 轮 test1 矩阵为 `[[362,18],[433,74]]`，test2 为 `[[356,24],[25,482]]`。这显示该运动退化条件下大量无人机被预测为鸟，不能将约 49% 的总体准确率简单解释为均匀随机猜测。
+
+训练集版混淆矩阵由外层 `图片/无人机作图/prepare_training_confusion.py` 导出，运行入口为 `bash run_training_confusion_figure.sh`，依次执行完整训练集推理、当前版本组图和 PDF 核验。所有输出在指定作图目录：`training_confusion_v19/` 保存三份 train CSV、逐样本预测及完整来源哈希／指标核验；`source_data_nature/` 保存作图计数副本。既有 test1/test2 原始导出、history、权重和 PPT 均不修改。常规 `run_paper_figures.sh` 复用已经生成的 train 矩阵；缺失时先运行上述完整入口，不用测试矩阵回退冒充训练矩阵。
+
+### 固定第 61 轮模型的运动耗时扫描
+
+`sweep_motion_bird_drone.py` 与 `run_sweep_motion_bird_drone.sh` 固定既有权重，对同一组 test1 原始目标独立施加不同运动时间对应的毫秒响应，不训练、不连续叠加模糊、不调整划分。默认加载 64 轮实验的 epoch 61，使用该运行目录保存的 notebook 定义和 `h_ms.csv` 快照，扫描 100、95、90、85、80、75、70、65、60、55、50 ms。耗时始终指向右匀速移动一个最终输入画幅（128 像素）所需时间，速度为 128/T px/ms；耗时越长，运动越慢。响应核保留完整测量支持区间，归一化及右侧复制边界规则与原实验一致，test2 不变。
+
+输出位于原运行目录，名称为 `motion_time_accuracy_epoch_061.png`、同名 `.csv` 和 `.json`。CSV 按用户给定的耗时降序保留 11 行，包含 epoch、耗时、像素速度、test1 准确率／损失、正确数、总数及核长度；图的横轴按耗时从小到大排列，准确率以百分数显示（CSV 为 0～1）。JSON 记录时间列表、定义、输入哈希、基准结果及核验信息。
+
+| 运动耗时（ms） | test1 正确数／887 | 准确率 |
+| --- | --- | --- |
+| 100 | 405 | 45.66% |
+| 95 | 408 | 46.00% |
+| 90 | 417 | 47.01% |
+| 85 | 419 | 47.24% |
+| 80 | 422 | 47.58% |
+| 75 | 425 | 47.91% |
+| 70 | 427 | 48.14% |
+| 65 | 432 | 48.70% |
+| 60 | 433 | 48.82% |
+| 55 | 434 | 48.93% |
+| 50 | 436 | 49.15% |
+
+已核对所有时间点样本 ID／标签一致、模型状态未变、输入文件哈希未变、响应核有限非负且归一化；50 ms 核与原保存核完全一致，准确率及损失复现原 history 中第 61 轮的 test1 结果。此范围内耗时增加时准确率反而略降，是当前模型、数据和退化假设下的实测结果，不能预设耗时与准确率单调正相关，也不能仅凭该曲线归因为器件本身的普遍规律。原先的归一化、有限响应窗口和边界假设仍适用。
+
+### 扩展扫描：50～1000 ms，步长 50 ms
+
+保持同一 epoch 61 权重及 887 个 test1 目标，已评估 50、100、150、……、1000 ms 共 20 个耗时点。结果另存到原实验目录的 `motion_time_accuracy_epoch_061_50_1000ms.png`、同名 `.csv` 和 `.json`，保留之前的 100～50 ms 扫描文件。脚本新增 `--output-stem` 以区分输出范围；曲线在点数较多时自动加宽，避免标注拥挤。
+
+用户已指定超过 100 ms 时响应取零，这里明确作为**脉冲响应延迟**的截断条件 `h(τ)=0 (τ>100 ms)`。当前 CSV 末点为 100 ms（浮点存储为 100.00000000000009），实现原本就在该点后令响应贡献为零，已核验累计积分在 101、150、1000 ms 不再增长，因此本轮结果满足此假设。它不表示运动总耗时超过 100 ms 后整幅图像电流为零：持续运动／照明下仍有最近 100 ms 的输入贡献。结果仍是归一化相对图像响应。
+
+50 ms 为 49.15%，100 ms 为 45.66%，与上次相同条件完全一致；20 个采样点中最低为 200 ms 的 39.23%，之后逐渐上升，1000 ms 达到 72.60%。此为固定模型和所用模拟规则下的非单调结果，未改变权重、输入数据或曲线数值来满足预设趋势。
+
+复现命令（Git Bash）：
+
+```bash
+bash run_sweep_motion_bird_drone.sh --times-ms {50..1000..50} --output-stem motion_time_accuracy_epoch_061_50_1000ms
+```
+
+### 非单调准确率曲线的诊断
+
+测试集按实际分类目标统计共 887 个样本，其中鸟 380 个（42.84%）、无人机 507 个（57.16%），无人机更多；test1 与 test2 使用同一批样本，类别数量完全一致。因此，50 ms 条件下模型将 795 个样本预测为鸟，并不能用“测试集中鸟更多”来解释。这是当前模型在该退化条件下的预测偏向，具体成因仍需结合分类别指标、边界处理及位置偏移对照分析。上述数量是目标样本数，不是原始图片数。
+
+固定同一 epoch 61 权重重新拆分 20 个耗时点的分类别结果。50 ms：鸟正确 362/380（95.26%）、无人机正确 74/507（14.60%），887 个目标中 795 个被预测为鸟；200 ms：鸟 285/380（75.00%）、无人机 63/507（12.43%）；1000 ms：鸟 255/380（67.11%）、无人机 389/507（76.73%）。因此总体曲线的非单调性伴随显著类别偏向及两类召回率不同的变化，不能将 50 ms 的相对较高准确率解释为图像质量更好。无追加退化时同一模型的两类召回率为 93.68% 和 95.07%。
+
+数值核随运动耗时增大而缩窄：50／200／1000 ms 时，时延核的空间标准差约 62.34／15.59／3.14 像素，平均空间时延约 111.58／27.90／5.58 像素。因果响应同时引入拖尾和位置偏移，当前扫描未将二者分离。50 ms 的核支持跨度约 256 像素，超过 128 像素画幅；响应计算的右侧复制边界会大量参与，且分类输入本身已有等比例缩放补边。边界／背景线索和位置偏移是有数值依据的待验证因素，尚未通过对照实验确定其各自因果贡献；不能仅凭曲线确认器件的特殊物理效应或 CNN 依赖某种具体纹理。
+
+### 分类别识别率与总体准确率同图
+
+扫描脚本支持 `--by-class`，将鸟召回率、无人机召回率及总体准确率画在同一张图中。这里每类识别率的分母分别为真实鸟 380 个、真实无人机 507 个；总体准确率等于 `(380 × bird_recall + 507 × drone_recall) / 887`，不是两类识别率的简单平均。
+
+已固定 epoch 61 输出 50～1000 ms（步长 50 ms）的三条曲线，保存到原实验目录的 `motion_time_accuracy_epoch_061_50_1000ms_by_class.png`、同名 `.csv` 和 `.json`。CSV 在原始扫描指标基础上增加 `bird_recall`、`drone_recall` 及各类正确数、样本总数，比例值均为 0～1。20 个时间点的原始总体准确率、损失、正确数等均与之前扫描逐项一致；分类别计数及加权总体准确率通过核对。
+
+曲线显示：鸟召回率从 50 ms 的 95.26% 降至 200 ms 的 75.00%，中间短暂回升，1000 ms 为 67.11%；无人机召回率前段约 12%～15%，随后提高至 1000 ms 的 76.73%。总体后段上升主要由无人机识别率恢复带动。
+
+```bash
+bash run_sweep_motion_bird_drone.sh --times-ms {50..1000..50} --by-class --output-stem motion_time_accuracy_epoch_061_50_1000ms_by_class
+```
+
+### 运动耗时扫描的鸟／无人机样图
+
+`export_motion_examples.py`／`run_export_motion_examples.sh` 导出测试集鸟 `Dataset/test/images/BT (210).jpg#0` 和无人机 `Dataset/test/images/DT (374).jpg#0` 的原始 JPEG、未追加响应退化的 128×128 灰度分类输入，以及 50～1000 ms（步长 50 ms）的 20 张模糊图。样本依据目标可辨识度选择，未按预测准确率筛选。默认输出到 64 轮实验目录的 `motion_examples_50_1000ms/`，可以通过 `--bird-id`、`--drone-id`、`--times-ms` 和 `--output-dir` 调整。
+
+每类一张 `*_motion_comparison.png`，共 21 格，按原始分类输入、50、100、……、1000 ms 顺序从左到右、从上到下排列。所有格子统一灰度范围，未独立拉伸对比度。`*_source_original.jpg` 为源 JPEG 的逐字节副本；`*_input_original.png` 是实际分类预处理后的基准图；`*_blur_*ms.png` 是同一原始分类输入独立施加对应响应后的单张图。PNG 为 8 位灰度，浮点结果乘 255 后四舍五入；原实验推理仍使用浮点图像。此展示不修改模型、数据或准确率结果。
+
+复用实验保存 notebook 的预处理、空间建核和卷积函数，延迟超过 100 ms 响应为零。已核对原图文件哈希、响应核与原 50 ms 核一致、输入张量未被原地改写、图片尺寸／像素回读一致，并检查两张对照图。`examples_metadata.json` 记录样本 ID、时间列表、文件对应关系和处理条件。
+
+### 论文组图方案（2026-10-01 更新）
+
+所有绘图脚本、分图、总排版预览和来源记录统一存放在外层材料目录的 `图片/无人机作图/`，即 `D:/college-files/2026.7-8-summer-vacation/dzq论文机器学习/图片/无人机作图/`。项目根目录保留 `run_paper_figures.sh` 一键入口；复用既有结果，不重新训练，不覆盖原始实验文件。
+
+当前组图为 v20，配色沿用 v17 的浅蓝、珊瑚红与绿色；f 已换为训练集混淆矩阵，b 标题采用用户确定的 Preprocessing。a 保持原样；b–f 主色为蓝 #4C91E8（μs／鸟）、珊瑚红 #EE747B（ms／无人机）和绿 #42A879（训练／总体），验证为中灰 #8E98A3 虚线。CNN 的卷积层与池化层分别采用浅蓝、浅粉红，c 箭头采用浅蓝渐变；f 顺序色阶为 #F4F8FF → #B6D5FA → #4C91E8，计数按底色选择高对比度文字。照片、灰度像素、文字、坐标及版面均保持不变。v15、v16 总图保留比较；用户参考图片存于绘图目录的 style_references/reference_blue_coral.png，仅用于配色参考。
+
+当前采用六组图 a–f：最上方为场景 a，其下为独立的原理／CNN 流程 b；中间左侧为两类目标样图 c、右侧为训练曲线 d；底部为时间曲线 e 和三张混淆矩阵 f。按用户要求，原 a 的第二行独立编号为 b，后续依次顺延。b 扩充纵向空间，d 缩窄；移除图序独占行并收紧留白后，总图由 183 × 170 mm 改为 183 × 154 mm，Arial 正文字号 6.5～8.5 pt，分组字母 10 pt 加粗，样图原生像素保持不变，d、e 的绘图区高度按下述要求统一。
+
+当前总图的 c–d、e–f 横向净间距分别为 2.8 mm、3.0 mm，两排之间的内容间距约 2.07 mm，f 右侧页边距约 7.28 mm，均按含图序的完整渲染边界测量。保留既有横向紧凑布局；f 图序改为与 Epoch 文字顶端平齐，e 整体较 v14 上移 7 mm，使 e、f 图序和 Epoch 文字顶端均距页顶 107.5 mm。c 内部两行样图的 1.8 mm 间距保持不变。
+
+a 的横向布局按用户要求取旧紧凑版与展开版的中间值：`spread=0.5`，将对象位置、树木间距、光锥和连线按两版坐标插值，场景居中；去除顶部图序留白时只平移场景，人物、无人机、树冠与电脑本身的大小和长宽比例不变。a 不再要求铺满整行；保留横向单筒望远镜，光锥上边沿不加箭头。
+
+总图与各独立分图只显示 a–f 字母编号，不在图序右侧附加小标题，也不单独占用一整行。字母放在图形左侧，按可见字形顶端对齐：a 对齐场景最高处，b 对齐彩色原图，c 与 d 图序可见顶端平齐，d、e 对齐坐标绘图区，f 对齐 Epoch 文字。保留图内流程说明、条件标题、坐标轴、图例、单位与数值，分图含义由图注解释。原图序行的空白一并收紧；b 原图及其标题、尺寸文字右移 4 mm，连接线相应调整，为字母留出横向空间。全图按用户要求放大字号约四分之一，d／e 轴标题 7.5 pt、刻度 7 pt，d 图例 7 pt、e 图例 6.5 pt，c 时间条件 6.5 pt、类别与组别文字 7 pt。CNN 形状数字去掉乘号两侧空格，平均池化写为 AvgPool；场景 Detector 标注略微上移以避免与器件边缘重叠。
+
+1. **a 场景示意图**：中间为树林，上方为快速运动的无人机黑影及速度线；树林左侧为双手托住横向单筒望远镜观察的人，人的左侧为漫画对话气泡，气泡内展示同一外形的无人机细节。树林右侧为侧置的薄方片探测器，浅黄色半锥形集光区域从树林／无人机侧收束到探测器，上边沿不加箭头；电线连接电脑，屏幕显示小写 `drone`。两架无人机共用几何轮廓。场景采用可编辑矢量图，器件和集光区域只作概念符号，不对应真实尺寸或已验证的光学结构。
+2. **b 响应与 CNN 流程**：两种响应与两张输入均纵向排列。为避免与 c 重复，选择测试集无人机 `DT (237).jpg#0`，沿用保存实验 notebook 的预处理和响应变换，输出 μs 近似图及同一目标 T=300 ms 的 ms 退化图。按可辨识度选图，不查看预测结果。两种输入分别送入共享 CNN，不拼成双通道输入。参考用户提供的叠层特征图和全连接示意，按真实模型逐层标注 Conv1 8×128×128 → Pool1 8×64×64 → Conv2 16×64×64 → Pool2 16×32×32 → Conv3 32×32×32 → Pool3 32×16×16 → 自适应平均池化 32×2×2 → Flatten 128 → Dense 64 → Output 2。卷积包含 BN/ReLU，最大池化 2×2，隐藏层含 ReLU/dropout 0.2；尺寸由保存的模型类与配置核对。特征网格和神经元图形仅为示意，不是真实激活。响应按各自峰值归一化，不比较绝对增益。
+   b 最左侧另显示同一 `DT (237).jpg` 的完整处理前彩色原图，保留原生 640×640 RGB 像素与完整画面，不裁剪、不调色，使用分支线连接两种响应。源 JPEG 逐字节复制为 `source_data_nature/workflow_source_original.jpg`，并核对哈希。CNN 图示横向占位为 108 mm，释放 16 mm 给左侧原图和处理流程；彩色原图以 20 mm 方格呈现。图内底部 Conv/BN 参数行已删除，模型层数和尺寸标签不变，参数保留在图注。
+3. **c 样图采用第二种排法**：第一行为鸟，第二行为无人机。第一列为 μs 参考，后续为 ms 图，越往右运动越快。同列两类目标采用同一条件。继续使用鸟 `BT (210).jpg#0` 和无人机 `DT (374).jpg#0`；每行共 9 张，ms 列为 **750、650、550、450、350、250、150、50 ms**，间隔 100 ms，每列标数字和单位。直接使用这些时间点的既有导出图片，统一灰度范围，不补造样图或增强对比度。样图边长从 9.5 mm 放大至 10.8 mm；图片边缘之间的行间距从 3 mm 改为 1.8 mm（旧列间距），列间距从 1.8 mm 缩小为 0.5 mm，总图和独立分图保持一致。上方使用从 750 ms 图片左边缘延伸至 50 ms 图片右边缘的浅蓝渐变右向矢量箭头，配色与 CNN 及矩阵蓝色统一；箭头上方仅标 `ms detector`，删除 `faster motion`；第一列原 μs* 和 Reference 合并为单行 `μs detector`。渐变仅作方向示意，不代表额外测量值。
+4. **d 训练曲线**：从本次运行的完整 history 绘制 train、val、μs test（test2）、ms test（test1）准确率，保留 epoch 0～64 的原始波动，不平滑或改写指标；ms test 对应 50 ms 运动耗时。版面宽度由 74 mm 缩为 54 mm，数据点全部保留。纵轴固定为 0–100%，刻度为 0、20、40、60、80、100；Arial 轴标题 7.5 pt、刻度与图例 7 pt。d 的绘图区由 41×23 mm 加高为 41×30 mm；总图中按 c、d 包含组别标题、轴标题及刻度但不含边栏图序的渲染边界进行竖直居中，自动计算并整体平移 d。c、d 图序单独按可见字形顶端平齐，本版距页顶均为 67.6017 mm；两图内容中心距页顶均为 85.6285 mm。d 与 e 均显示完整四边框，采用相同颜色和 0.55 pt 线宽，上、右边不另加刻度文字。独立分图同步边框样式。
+5. **e 时间曲线**：绘图区为 74×30 mm，与 d 等高，总图和独立分图使用相同高度。横坐标继续使用时间。由 `motion_time_accuracy_epoch_061_50_1000ms_by_class.csv` 重绘统一样式，保留全部 20 个时间点、总体准确率、鸟召回率和无人机召回率。图例放在绘图区内部右下角，三项纵向排列，避免遮挡曲线。原 PNG 的逐字节副本继续保留。时间指移动一个 128 像素输入画幅所需的运动耗时，不是曝光时间、响应时间或训练时间。保留原始非单调趋势。
+6. **f 训练集混淆矩阵**：使用运行 `20260927_194803_871711` 的 epoch 1、10、61 对应保存权重，在 eval 模式下对完整 58,937 个训练目标执行推理；沿用原预处理，不追加响应退化，不重新训练。鸟／无人机行总数为 23,710／35,227。三张矩阵依次为 `[[7838,15872],[1980,33247]]`、`[[19554,4156],[2873,32354]]`、`[[22199,1511],[2272,32955]]`，Accuracy = 69.71%、88.07%、93.58%，与原 history 的 train_acc 完全一致，损失差小于 1e-6。行是真实类别、列是预测类别，bird/drone 顺序不变；格内显示按真实类别归一化的行百分比，保留两位小数和百分号；分母分别为 23,710、35,227，与 0–100% 行百分比色标一致。Accuracy 仍使用全部 58,937 个训练目标作为分母；整数计数 CSV 保留。保留三块 19×19 mm、3.5 mm 净间距、右侧 1.5×19 mm 竖排色条及既有图序对齐。此图展示训练表现，不作为独立测试性能。旧 test2 版 f 保留对照。
+
+现有实验中的“μs 组”以不追加模糊的原始分类输入作近似，不是另外采集的微秒探测器实拍照片，也未额外施加微秒响应。b、d 中保留 `μs*`；c 按用户要求标注 `μs detector`，仍对应同一无追加退化近似，图注明确说明。图 c 模糊强度的排列与图 e 的准确率趋势是不同量，不能预设后者单调。
+
+运行 `bash run_paper_figures.sh` 依次调用 `prepare_workflow_assets.py`、`plot_nature_figures.py` 和 `audit_nature_bundle.py`，准备指定新样本、读取既有指标并核验成品。当前组图为 `paper_figure_nature_v20.pdf/.svg/.png`，独立分图为 `nature_a_scene_balanced`、`nature_b_workflow_rgb`、`nature_c_images`、`nature_d_training`、`nature_e_time`、`nature_f_confusion_train_percent`，均有 PDF、SVG 和 600 dpi PNG。PDF/SVG 保留文字、曲线、矩阵色块及示意图的矢量形式；灰度样图沿用 128×128 原像素，c 以 10.8 mm 方格呈现，约 301 dpi，b 输入为 10 mm，约 325 dpi；b 的完整彩色原图为 640×640 像素、20 mm，约 813 dpi。`scene_illustration.py` 定义共享的可编辑场景。
+
+`nature_figure_caption_v20.md` 为当前中英文图注与来源说明；`nature_figure_caption.md` 保留为 v17 图注供旧版 PPT 重建，`figure_contract.md` 记录约定；`source_data_nature/` 保存原始 CSV、样图副本及 `source_mapping.json`。`workflow_assets/workflow_metadata.json` 记录 b 的样本 ID、源文件哈希、预处理、响应条件与真实模型形状，同时复制到来源目录。运行前后核对输入哈希、矩阵与 history 的一致性、分类别计数与扫描准确率的一致性，以及曲线对象与 CSV 的逐点一致性。只使用单次 seed 42 运行，不补造误差条或平滑指标；响应仅按各自峰值归一化，准确率与召回率仅换算为百分数。
+
+当前可编辑 PPT 为 `图片/无人机作图/paper_figure_nature_v20_editable.pptx`，基于用户手动修改后的 v17 PPT 定点更新 f：训练集行百分比、整体训练 Accuracy、匹配色阶，以及纵轴 True class／横轴 Predicted class。保留其余手动排版和全部对象可编辑性，原 v17 PPT 不覆盖；PowerPoint 渲染对比确认 a–e 像素一致。后续更新以用户最新 PPT 为输入，不从旧 v17 总图重建覆盖手动修改。`bash run_update_ppt_f.sh` 默认以本版为输入，用时间戳文件名另存；可通过 `-PresentationPath` 指定同结构 PPT。实现与来源核验在 `editable_ppt_f_v20/`。为通过原生图表一致性核验，同步了原 PPT 图表缓存与嵌入工作簿的等值小数写法，实际浮点值差为零，工作簿、照片及主题不变。
+
+另提供 d、e 的原生 Origin 项目：`图片/无人机作图/origin_de/figure_d_origin.opju`、`figure_e_origin.opju`，合并项目为 `figures_d_e_origin.opju`。以用户最新手动编辑的 v20 PPT 实际分组尺寸为依据：d 整体 52.3735×38.1864 mm、绘图区 41×30 mm；e 整体 85×34.5670 mm、绘图区 74×27.1370 mm。e 已被用户纵向缩放，因此此 Origin 导出不沿用早期 Python 版 d/e 等高要求。页面设备像素取整后差异均小于 0.05 mm。数据仍为上述运行的 65 行 history 和 epoch 61 的 20 行分类别运动时间扫描；工作表百分数与 PPT／源 CSV 逐项核对，保存后重新打开独立项目再次验证数据和页面尺寸。曲线、刻度、图例及标题可编辑，不是嵌入位图；原 PPT 不修改。`bash run_origin_figures.sh` 从保存的 PPT 快照与 CSV 重建，重建前备份现有 `.opju`；依赖本机 Origin 2026 和带 lxml 的 Python。来源哈希、物理尺寸与编辑／导出注意事项保存在 `origin_de/`。导出使用 Page 整页边距，避免 Tight 裁边改变整体尺寸。
+
+Origin 当前线条样式参照用户提供的 e/f/g 图：完整边框与主刻度 1.0 pt、曲线 1.25 pt，左／下主刻度朝内、长度 2.0 pt。现用文件为 `origin_de/figure_d_origin_refstyle.opju`、`figure_e_origin_refstyle.opju` 和合并版 `figures_d_e_origin_refstyle.opju`。直接基于用户当前保存的独立项目调整并另存，保留手动编辑；原数据、尺寸、配色、字体、虚实线及标记不变。`bash run_restyle_origin.sh` 仅应用此样式，不从 PPT 重建；进一步编辑时以最新保存的 Origin 文件为基础。参考截图用于视觉匹配，不将所选点数声称为原论文的精确参数。
+
+加粗后 e 右边框会超出原页面边缘，因此仅将 e 绘图区及随附标签左移 0.254 mm，图序位置单独固定；页面尺寸和绘图区宽高保持原值，确保导出时完整呈现四边框。
+
+v17 同时提供 `图片/无人机作图/paper_figure_nature_v17_editable.pptx`：单页 183 × 154 mm，a–f 分组，文字、场景、CNN、箭头、矩阵和色条均为原生可编辑对象；b 两张响应图、d、e 共四张原生 XY 图表嵌入完整数据工作簿，保留折线且关闭平滑。21 张原始照片及灰度样图保留独立栅格图片对象与原像素，可替换、裁剪和缩放；不把照片像素伪装成矢量元素。图表坐标轴及图例为精确排版的独立文字/线条，修改范围或系列名称时需同步调整；f 的计数和配色也是独立对象，不自动联动。`bash run_editable_ppt.sh` 从既有 v17 SVG/PDF 和来源 CSV 重建，使用带时间戳的新文件名保护手动修改，所有文件仍写入指定图片目录。实现及编辑说明位于 `editable_ppt_v17/`，要求本机 Codex 随附 Node/Python、演示文稿工具、Arial 与 Microsoft PowerPoint；交付需通过包结构/工作簿核验、PowerPoint 实际打开渲染、原生曲线逐点回读、21 张原图像素核对和最终视觉检查。
+
+b 的 paired inputs 已进一步直接对照该次运行实际 test 张量缓存：`DT (237).jpg#0` 从 640×640 原图按 `[113,151,502,505)` 裁成 389×354，再缩成 128×116，上下各复制边缘 6 像素得到 128×128；与缓存逐像素一致。原 v17 两图没有漏裁剪或填充，ms 图也已完成空间卷积。对同一预处理输入、300 ms 运动耗时显式重算两种响应后，两张 PNG 与 v17 均逐像素一致；μs 离散核为 `[1]`，ms 为 44 个时延权重，不能为突出视觉差异而擅自扩大填充或新增模糊。`bash run_paired_inputs_review.sh` 调用 `review_paired_inputs.py`，复用 `plot_nature_figures.build_combined_plate()` 的既有布局，输出至 `图片/无人机作图/paired_inputs_review_v18/`，含完整组图、放大配对图及裁剪/填充流程图。该目录是待确认的输入复核版，不替换 v17 主版；按用户要求暂不修改 PPT，单张替换素材待确认后交付。
+
+`qa_nature/` 保存同类面板的物理对齐检查、PDF 实际字号和文字碰撞检查、原生图片分辨率检查及最终 PDF 渲染；当前总图为 183 × 154 mm，最小字号 6.5 pt。`qa_nature/QA说明.md` 说明检查范围及警告处置。c、d 的内容中心、d 平移量、c/d 图序顶端位置、e/f/Epoch 顶端位置、e 上移量、d/e 绘图区高度、组间距与右侧页边距记录于 `qa_nature/summary.json` 的 `layout_checks`，中心差容差为 0.05 mm。绘图使用现有 Python 环境；PDF 检查所需 PyMuPDF 位于绘图目录内的 `_qa_vendor/`，检查工具位于 `qa_tools/`。`palette_review_v17.json` 另核验 a 的像素一致性、21 幅样图和文字几何保持不变、色阶亮度单调及计数最低对比度约 5.46:1。这些版面检查不替代数据质量或物理假设验证。
+
+原始初稿 `paper_layout_preview`、`panel_*`、`plot_paper_figures.py`、`图注与数据来源.md`、`figure_sources.json`，五组图 `paper_figure_nature_final`、六组图 v2～v16 及旧分图保留用于对照；`panel_d_time_accuracy_original.png` 仍是原时间曲线未修改副本。当前显示 v20 组图及上述独立分图，沿用 v17 配色；v15、v16 为此前配色的对照总图。
+
 ### 已运行的初步基线
 
 2026-09-27 使用原四层配置（12 轮、batch size 64、Adam 学习率 0.001）完成初版训练，结果目录为 `data/bird_drone_v5/runs/20260927_173327_367668/`。当时的 notebook 及样图、三张曲线已备份为该目录下的 `bird-drone-baseline.ipynb`；当前主 notebook 展示下述三层模型的 64 轮结果。原基线按最低 val loss 选中第 11 轮：train 准确率 98.76%、val 准确率 95.26%、val loss 0.10527、test1 准确率 63.02%、test2 准确率 98.53%。第 12 轮是最后一轮，不是选中的最佳轮次。
@@ -151,12 +271,45 @@ notebook 包含下载校验、解压、混合格式标注解析、单目标裁�
 
 科研项目根目录为 `dzq_ML_fastimageclassify`，该目录包含自己的 `.git`；外层目录用于汇总文献、图片等材料。
 
+### 主 notebook 的文件依赖清单
+
+以下按当前默认配置（`prepared_run` 指向 `20260927_173327_367668`，`batch_backend=uint8_tensor_batches`）整理。若设置 `BIRD_DRONE_PREPARED_RUN`，旧运行目录的依赖相应改变。所有相对路径均以本项目根目录为起点。
+
+| 文件／目录 | 实际用途与是否必需 |
+| --- | --- |
+| `bird-drone-classify.ipynb` | 主入口，内置预处理、响应建核、卷积、模型、训练及评估算法 |
+| `tune_bird_drone.py` | 默认训练时实际导入其中的 `TensorBatches`、`prepare_tensors`，用于张量批次和缓存；不是只有单独调参时才需要，也不会因导入而自动运行调参流程 |
+| `h_ms.csv`、`h_us.csv` | 必需的响应输入；主 notebook 读取项目根目录版本，毫秒响应处理 test1，微秒响应用于近似检查 |
+| `data/bird_drone_v5/Dataset.zip` | 每次完整执行都会检查的原始压缩包；缺失时尝试重新下载，即使当前复用已解压图片仍会检查它 |
+| `data/bird_drone_v5/raw/Dataset/data.yaml` | 每次运行均读取的原始类别名称声明；实际分类标签由已审查 manifest 提供，不能据此忽略原标注 ID 缺陷 |
+| `data/bird_drone_v5/raw/Dataset/train/images/` | manifest 引用的训练源图片，用于展示样图、预处理及构建缓存 |
+| `data/bird_drone_v5/raw/Dataset/valid/images/` | manifest 引用的验证源图片；原目录名为 valid，程序内记为 val |
+| `data/bird_drone_v5/raw/Dataset/test/images/` | 两组 test 共用的源图片；主程序还会验证 manifest 中所有图片路径，即使已有张量缓存也不能直接省略图片目录 |
+| `data/bird_drone_v5/runs/20260927_173327_367668/config.json` | 当前默认读取的旧运行配置，用于核对数据划分及标签策略；新模型和训练参数以主 notebook 的 CONFIG 为准 |
+| `data/bird_drone_v5/runs/20260927_173327_367668/manifest.csv` | 当前默认读取的完整样本清单，提供样本 ID、图片路径、裁剪框、类别和 train／val／test 分组 |
+| `data/bird_drone_v5/tensor_cache/train_f8f0d69e849e9f0e6e72.pt` | 当前训练裁剪图 uint8 缓存；可重建，并非模型权重 |
+| `data/bird_drone_v5/tensor_cache/val_e7a3a9f2c94759f84cc0.pt` | 当前验证裁剪图缓存；可重建 |
+| `data/bird_drone_v5/tensor_cache/test_21a390a1ba6cac78677a.pt` | 当前原始测试裁剪图缓存；test1 在其基础上动态施加响应，缓存本身未追加响应模糊 |
+| `run_bird_drone.sh` | 可选的命令行启动入口；在 VS Code／Jupyter 中直接运行 notebook 时不必调用它 |
+
+旧运行目录中的 `rejected_images.csv`、`excluded_duplicates_or_sources.csv`、`near_duplicate_candidates.csv`、`split_audit.json`、`label_mapping_audit.csv` 若存在，会复制到新运行目录作为审查记录；当前复用流程不会据这些报告再次筛选样本。缓存文件名由 manifest 哈希和预处理参数生成，上表为当前文件名，配置改变后会生成其他名称。
+
+将 `prepared_run` 设为 `None` 重新准备数据时，还会读取 `raw/Dataset/train/labels/`、`valid/labels/`、`test/labels/` 中与图片同名的 YOLO `.txt` 标注；可选读取 `data/bird_drone_v5/source_groups.csv` 做来源分组。默认复用清单时不重新读取这些标注或应用新的来源映射。`raw/Dataset/README.md` 是文件名前缀恢复类别的来源依据，程序不在每次运行时解析它，但应与数据许可说明一起保留。
+
+运行输出包括 `data/bird_drone_v5/source.json`、`runs/<新时间戳>/` 下的配置快照、manifest／审查报告、test1／test2／test_clean_backup 清单、响应 CSV 快照、`response_kernels.npz`、样图、`history.csv`、三组 PNG／CSV 及 `checkpoints/`；从头运行主 notebook 不依赖旧模型权重。命令行入口另写 `data/bird_drone_v5/notebooks/` 下的执行版 notebook。`ht-curve.ipynb`、`Sheet1.csv` 属于响应表的上游生成流程；混淆矩阵、运动扫描和样图导出脚本属于后续分析，均不会被主 notebook 自动调用。
+
+### 项目其他文件与运行入口
+
 | 文件／目录 | 当前用途 |
 | --- | --- |
 | `bird-drone-classify.ipynb` | 鸟／无人机数据准备、成对响应退化和分类训练评估主入口 |
 | `run_bird_drone.sh` | 顺序执行主 notebook，支持仅准备数据或完整训练 |
 | `tests/test_bird_drone.py` | 响应方向、单位、积分、集合隔离与模型接口检查 |
 | `tune_bird_drone.py`、`run_tune_bird_drone.sh` | 固定数据与预处理的候选配置比较，以及选定后的测试评估 |
+| `export_motion_examples.py`、`run_export_motion_examples.sh` | 导出两类目标的原图及 50～1000 ms 模糊对照图 |
+| `sweep_motion_bird_drone.py`、`run_sweep_motion_bird_drone.sh` | 固定模型扫描 test1 运动耗时，导出曲线、指标 CSV 和实验参数 |
+| `confusion_bird_drone.py`、`run_confusion_bird_drone.sh` | 从指定轮次权重导出两组测试混淆矩阵和 CSV |
+| `run_paper_figures.sh`、外层 `图片/无人机作图/prepare_workflow_assets.py`、`plot_nature_figures.py`、`audit_nature_bundle.py` | 准备流程样本、读取既有指标生成六组图和来源记录，并检查最终 PDF；所有绘图输出存放在指定图片目录 |
 | `tests/test_tune_bird_drone.py` | 张量批次像素、标签、完整遍历与随机顺序复现检查 |
 | `ML.ipynb` | EMNIST 字母排列、集合划分、响应退化、CNN 训练评估及曲线导出 |
 | `ht-curve.ipynb` | 从 I–t 数据提取上升沿导数并导出响应表 |
@@ -178,6 +331,11 @@ bash run_bird_drone.sh --prepare-only  # 下载、检查、划分、展示，不
 bash run_bird_drone.sh                # 完整执行，包括训练和三张曲线
 python -m unittest discover -s tests -p 'test*bird_drone.py' -v
 bash run_tune_bird_drone.sh           # 比较预设候选，仅使用 train/val
+bash run_confusion_bird_drone.sh      # 导出 epoch 1、10、61 的 test1/test2 混淆矩阵
+bash run_training_confusion_figure.sh # 导出完整训练集混淆矩阵并更新当前组图
+bash run_sweep_motion_bird_drone.sh   # 固定 epoch 61，扫描 100、95、...、50 ms
+bash run_export_motion_examples.sh  # 导出鸟／无人机原图和 50～1000 ms 模糊样图
+bash run_paper_figures.sh           # 生成精修组图并核验 PDF，输出到外层 图片/无人机作图/
 ```
 
 调参结果保存在 `data/bird_drone_v5/tuning/<时间戳>/`；通过 `--trial <候选名>` 可单独运行一个候选。确定配置后，使用 `bash run_tune_bird_drone.sh --output <该结果目录> --select <候选名>` 补充两组 test 曲线，避免在候选选择阶段查看 test。
@@ -193,9 +351,9 @@ bash run_tune_bird_drone.sh           # 比较预设候选，仅使用 train/val
 1. 基于已下载 V5 的检查报告，复核标注、增强情况、近重复及来源关系；初步清单不能代替来源隔离和人工样图检查。
 2. 当前裁剪、128×128 灰度输入和清晰图训练是初版实现选择，后续可根据基线表现调整；类别平衡与其他训练策略仍待评估。
 3. 核验 I–t 测量条件与候选响应的物理含义，统一时间及空间尺度，验证两组响应的数值处理或快速组近似。
-4. 已运行初版清晰基线和配对比较；后续在审查数据与物理假设后，固定模型扫描成像速度，并补充指定 epoch 的混淆矩阵。
+4. 已运行初版清晰基线和配对比较；已固定 epoch 61 扫描 50～1000 ms 的运动耗时；指定 epoch 的混淆矩阵已可从权重导出。后续仍需审查数据与物理假设，再解释或扩大扫描范围。
 
-验收材料应包括：清晰基线、同一图像对应的两组响应退化示例、准确率随成像速度变化的曲线、混淆矩阵和分类别误差；同时记录样本划分、模型条件和仿真假设。验收关注比较是否公平、结果是否可复现、物理解释是否有依据，不以达到预设准确率降幅作为成功标准。当前已跑通初版训练流程，速度扫描及最终物理结论仍待后续验证。
+验收材料应包括：清晰基线、同一图像对应的两组响应退化示例、准确率随运动耗时变化的曲线（注明与成像速度的对应关系）、混淆矩阵和分类别误差；同时记录样本划分、模型条件和仿真假设。验收关注比较是否公平、结果是否可复现、物理解释是否有依据，不以达到预设准确率降幅作为成功标准。当前已跑通训练、指定轮次混淆矩阵及有限范围的运动耗时扫描，最终物理结论仍待后续验证。
 
 ## 7. 设计决策与未采用方案
 
